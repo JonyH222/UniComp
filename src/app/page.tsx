@@ -18,10 +18,10 @@ const features = [
   },
   {
     title: "AI 赛事解析",
-    desc: "上传 PDF / Word / 图片通知，自动提取报名、资格、赛程、奖项。",
-    status: "即将上线",
-    href: null,
-    ready: false,
+    desc: "上传 PDF / Word / 图片通知，提取名称、主办方、报名、资格、材料、奖项，逐字段附原文证据。",
+    status: "已上线",
+    href: "/parse/",
+    ready: true,
   },
   {
     title: "AI 资格评估",

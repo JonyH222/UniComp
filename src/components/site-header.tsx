@@ -8,6 +8,7 @@ const nav = [
   { href: "/", label: "首页" },
   { href: "/competitions", label: "赛事大厅" },
   { href: "/recommendations/", label: "为你推荐" },
+  { href: "/parse/", label: "通知解析" },
   { href: "/profile/", label: "我的档案" },
   { href: "/about", label: "产品理念" },
 ];

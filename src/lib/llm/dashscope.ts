@@ -16,9 +16,14 @@ export interface LlmUsage {
   errorMessage?: string;
 }
 
+/** 多模态内容片段（图片仅支持 data URL，服务端→DashScope 单向使用） */
+export type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | ContentPart[];
 }
 
 interface DashScopeResponse {

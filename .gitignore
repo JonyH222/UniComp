@@ -44,3 +44,7 @@ dev.log
 vclogin.log
 
 prod.log
+
+prod.err.log
+
+fixtures/
