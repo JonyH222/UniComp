@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { VerifiedField, FieldStatus } from "@/lib/parse/schema";
+import { DEMO_CASES, DEMO_CAPTURED_AT, type DemoCase } from "@/lib/parse/demo-cases";
 
 const FIELD_LABELS: Record<string, string> = {
   name: "赛事名称",
@@ -40,7 +41,61 @@ const STATUS_BADGE: Record<FieldStatus, { label: string; cls: string }> = {
   unverified: { label: "未提及（引用未通过校验）", cls: "bg-amber-50 text-amber-700 border-amber-200" },
 };
 
+/** 字段结果卡片（真实解析与演示实录共用） */
+function FieldCards({ fields }: { fields: VerifiedField[] }) {
+  return (
+    <div className="space-y-3">
+      {fields.map((f) => {
+        const badge = STATUS_BADGE[f.status];
+        return (
+          <div key={f.key} className="rounded-xl border border-ink-100 bg-white p-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-ink-900">{FIELD_LABELS[f.key] ?? f.key}</span>
+              <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}>{badge.label}</span>
+            </div>
+            {f.status === "ok" ? (
+              <>
+                <p className="mt-2 text-sm leading-6 text-ink-800">{f.value}</p>
+                <blockquote className="mt-2 rounded-lg bg-ink-50 border-l-2 border-ink-300 px-3 py-2 text-xs leading-5 text-ink-500">
+                  原文：“{f.evidence}”
+                </blockquote>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-ink-400">
+                {f.status === "missing"
+                  ? "通知原文中未提及该信息"
+                  : `模型给出的内容未通过证据校验（${f.rejectReason ?? "引用不存在"}），按未提及处理`}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function usageSummary(usage: Record<string, unknown> | undefined): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const lists = [usage?.ocr, usage?.structure].filter(Array.isArray) as Array<Record<string, unknown>[]>;
+  for (const list of lists) {
+    for (const u of list) {
+      if (typeof u.model === "string" && !seen.has(u.model)) {
+        seen.add(u.model);
+        const io = [u.inputTokens, u.outputTokens].every((t) => typeof t === "number")
+          ? ` in ${u.inputTokens}/out ${u.outputTokens} tokens`
+          : "";
+        const ms = typeof u.latencyMs === "number" ? ` · ${u.latencyMs}ms` : "";
+        parts.push(`${u.model}${io}${ms}`);
+      }
+    }
+  }
+  return parts.join("； ");
+}
+
 export default function ParsePage() {
+  const [mode, setMode] = useState<"checking" | "live" | "demo">("checking");
+  const [demoCase, setDemoCase] = useState<DemoCase | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<ParseResponse | null>(null);
@@ -52,6 +107,20 @@ export default function ParsePage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
+
+  // 探测后端：有服务端且密钥已配置 → 真实上传解析；否则 → 演示实录模式（不报错、不假装可用）
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/health/")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { ai?: { configured?: boolean } } | null) => {
+        if (!cancelled) setMode(d?.ai?.configured ? "live" : "demo");
+      })
+      .catch(() => {
+        if (!cancelled) setMode("demo");
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   function pick(f: File | null | undefined) {
     if (!f) return;
@@ -128,8 +197,78 @@ export default function ParsePage() {
         </p>
       </div>
 
-      {/* —— 上传区 —— */}
-      {(phase === "idle" || phase === "parsing") && (
+      {mode === "checking" && (
+        <p className="rounded-xl bg-ink-50 px-4 py-6 text-center text-sm text-ink-500">正在检测 AI 通道…</p>
+      )}
+
+      {/* —— 演示实录模式（线上无后端密钥时的真实调用回放） —— */}
+      {mode === "demo" && (
+        <div>
+          <div className="mb-4 rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm leading-6 text-brand-900">
+            <strong className="font-bold">演示实录模式。</strong>
+            以下 5 组结果来自 {DEMO_CAPTURED_AT} 在本机对通义千问 API 的
+            <strong className="font-semibold"> 真实调用录制</strong>（非模拟、非手写数据）。
+            线上静态环境不携带模型密钥，故不开放自行上传；本机运行完整服务时可上传任意通知实测。
+            示例通知文本本身为合成测试内容（虚构赛事），解析过程与证据均为真实模型输出。
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {DEMO_CASES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setDemoCase(c)}
+                className={`rounded-xl border p-4 text-left transition-colors ${
+                  demoCase?.id === c.id
+                    ? "border-brand-400 bg-brand-50"
+                    : "border-ink-200 bg-white hover:border-brand-300"
+                }`}
+              >
+                <div className="text-sm font-semibold text-ink-900">{c.title}</div>
+                <div className="mt-1 text-xs text-ink-500">{c.desc}</div>
+                <div className="mt-2 text-xs text-ink-400">
+                  {c.meta.sourceChars} 字符 · {c.meta.source}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {demoCase && (
+            <div className="mt-6">
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <h2 className="text-lg font-bold text-ink-950">{demoCase.title} · 解析实录</h2>
+                <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700">
+                  演示实录 · 真实 API 调用
+                </span>
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
+                  {demoCase.fields.filter((f) => f.status === "ok").length}/{demoCase.fields.length} 字段有证据支持
+                </span>
+              </div>
+              <FieldCards fields={demoCase.fields} />
+              <details className="mt-4 rounded-xl border border-ink-100 bg-white">
+                <summary className="cursor-pointer px-4 py-3 text-xs font-medium text-ink-500">
+                  查看提取原文（{demoCase.meta.sourceChars} 字符 · {demoCase.meta.source}）
+                </summary>
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap border-t border-ink-100 px-4 py-3 text-xs leading-5 text-ink-600">
+                  {demoCase.sourceText}
+                </pre>
+              </details>
+              <p className="mt-3 text-xs text-ink-400">
+                调用实录：{usageSummary(demoCase.usage) || "—"}
+              </p>
+              <button
+                type="button"
+                onClick={() => setDemoCase(null)}
+                className="mt-4 rounded-lg border border-ink-200 px-4 py-2 text-sm font-medium text-ink-600 hover:bg-ink-50"
+              >
+                返回案例列表
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* —— 上传区（仅本机服务模式） —— */}
+      {mode === "live" && (phase === "idle" || phase === "parsing") && (
         <div
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
@@ -193,7 +332,7 @@ export default function ParsePage() {
       )}
 
       {/* —— 失败 —— */}
-      {phase === "error" && (
+      {mode === "live" && phase === "error" && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
           <h2 className="text-sm font-bold text-red-800">解析失败</h2>
           <p className="mt-2 text-sm leading-6 text-red-700">{errorMsg}</p>
@@ -209,7 +348,7 @@ export default function ParsePage() {
       )}
 
       {/* —— 结果确认 —— */}
-      {phase === "done" && result?.fields && (
+      {mode === "live" && phase === "done" && result?.fields && (
         <div>
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <h2 className="text-lg font-bold text-ink-950">解析结果确认</h2>
