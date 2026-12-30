@@ -42,3 +42,5 @@ next-env.d.ts
 
 dev.log
 vclogin.log
+
+prod.log
