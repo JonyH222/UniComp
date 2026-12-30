@@ -38,6 +38,7 @@ export interface Recommendation {
 export const RULES = {
   MAJOR_EXACT: 40, // 专业精确/同义匹配
   DOMAIN_MATCH: 20, // 学科大类匹配（与专业匹配互斥，取最高）
+  OPEN_ENROLLMENT: 20, // 多专业开放报名（弱匹配，与学科大类同层互斥）
   INTEREST: 25, // 兴趣方向命中（同维度多标签只计一次）
   CROSS_DISCIPLINE: 10, // 跨专业友好（仅专业未精确匹配时）
   GRADE_LOW: 15, // 低年级 + 门槛友好赛
@@ -119,14 +120,24 @@ function normalize(s: string): string {
   return s.trim().toLowerCase();
 }
 
-/** 用户专业是否与赛事 suitableMajors 精确/同义匹配（含"全专业"） */
+/** 专业开放性短语：不算主力专业匹配，进入弱匹配层（与学科大类同层互斥） */
+function hasOpenEnrollment(c: Competition): boolean {
+  return c.suitableMajors.some((m) => {
+    const sm = normalize(m);
+    return (
+      !sm.includes("全专业") &&
+      (sm.includes("可跨专业") || sm.includes("可组队") || sm.includes("各专业"))
+    );
+  });
+}
+
+/** 用户专业是否与赛事 suitableMajors 精确/同义匹配（仅"全专业"视为精确） */
 export function majorMatches(userMajor: string, c: Competition): boolean {
   const um = normalize(userMajor);
   if (!um) return false;
   return c.suitableMajors.some((m) => {
     const sm = normalize(m);
-    if (sm === "全专业" || sm.includes("全专业")) return true;
-    if (sm.includes("各专业") || sm.includes("可组队") || sm.includes("可跨专业")) return true;
+    if (sm.includes("全专业")) return true;
     // 双向子串：软件工程 vs 计算机（不命中）；软件工程 vs 软件工程/计算机类
     return um.includes(sm) || sm.includes(um) || shareKeyword(um, sm);
   });
@@ -180,11 +191,12 @@ export function scoreCompetition(
 ): { score: number; reasons: Reason[] } {
   const reasons: Reason[] = [];
 
-  // ① 专业匹配与学科大类匹配互斥：取最高，不叠加
+  // ① 专业匹配、学科大类匹配、多专业开放三档互斥：取最高，不叠加
   const isMajorMatch = majorMatches(profile.major, c);
   const isDomainMatch =
     !isMajorMatch && // 互斥：专业命中后学科大类不再计分
     inferDomains(profile.major).some((d) => d === c.category);
+  const isOpenMatch = !isMajorMatch && !isDomainMatch && hasOpenEnrollment(c);
   if (isMajorMatch) {
     reasons.push({
       text: `你的专业「${profile.major}」属于该赛事的主力参赛专业`,
@@ -194,6 +206,11 @@ export function scoreCompetition(
     reasons.push({
       text: `你的专业「${profile.major}」所属学科与该赛事类别（${c.category}）对口`,
       points: RULES.DOMAIN_MATCH,
+    });
+  } else if (isOpenMatch) {
+    reasons.push({
+      text: "该赛事面向多专业开放报名，不限对口专业",
+      points: RULES.OPEN_ENROLLMENT,
     });
   }
 
