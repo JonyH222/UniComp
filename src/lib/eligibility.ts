@@ -8,6 +8,7 @@
 
 import type { Competition, VerifyStatus } from "@/data/competitions";
 import { majorMatches, inferDomains, type Grade, type UserProfile } from "./recommend";
+import { normalizeForMatch } from "./parse/schema";
 
 export type Verdict = "pass" | "fail" | "review" | "info";
 
@@ -50,6 +51,22 @@ const TEAM_RE = /团队|队伍|组队|小组/;
 const INDIVIDUAL_RE = /个人/;
 
 const MEDICAL_RE = /医学生|医学类/;
+// ── P0-2：专业门类集合词（显式映射；不在表内的边界模糊词一律 review）──
+const STEM_DOMAINS = ["计算机与软件", "电子信息/通信", "自动化/机器人", "机械/车辆/航空", "土建/环境/化工", "数学/统计/物理"];
+const KNOWN_CATEGORY_TERMS: Array<[RegExp, string[]]> = [
+  [/理工科|工科/, STEM_DOMAINS],
+  [/^理科$|自然科学/, ["数学/统计/物理"]],
+  [/文科/, ["外语/人文"]], // 复审收紧：文科不再自动覆盖经管门类（"人文社科"不含子串"文科"，不冲突）
+  [/商科/, ["经管/金融/财会"]],
+  [/医学类/, ["生命/医学/农学"]],
+];
+/**
+ * 外延不明确的集合词：永不据此判 pass，也不据此武断 fail。
+ * "哲学社会科学"在赛事语境中通常指参赛组别而非学科门类全集
+ * （英语、金融等是否在内依赖该赛事自身口径），故按保守口径不建立门类映射。
+ */
+const AMBIGUOUS_SCOPE_RE = /涉外|相关|方向|即可|等|哲学社会科学|人文社科/;
+
 const DOMAIN_HINTS: Array<[RegExp, string]> = [
   [/土木/, "土建/环境/化工"],
   [/化工|化学工程/, "土建/环境/化工"],
@@ -128,8 +145,9 @@ export function evaluateCompetition(profile: UserProfile, c: Competition): Eligi
     if (special) checks.push(special);
   }
 
-  // ② 专业限制（suitableMajors + 文本门类暗示）
+  // ② 专业限制（suitableMajors + 文本门类暗示 + P0-2 门类集合词）
   const majors = c.suitableMajors.join("、");
+  const userDomains = inferDomains(profile.major);
   if (c.suitableMajors.some((m) => m.includes("全专业"))) {
     checks.push({
       id: "major",
@@ -141,8 +159,20 @@ export function evaluateCompetition(profile: UserProfile, c: Competition): Eligi
     });
   } else {
     const domainHint = DOMAIN_HINTS.find(([re]) => re.test(p));
-    const userDomains = inferDomains(profile.major);
-    if (domainHint && !userDomains.includes(domainHint[1])) {
+    const hintAmbiguous = domainHint ? AMBIGUOUS_SCOPE_RE.test(p) : false;
+    // P0-2：suitableMajors 中的门类集合词（理工科/工科/自然科学…）。
+    // 明确映射命中→pass；含"相关/涉外/方向"等模糊外延的词最多给 review，绝不据此 pass。
+    const categoryHits = c.suitableMajors.filter((m) => KNOWN_CATEGORY_TERMS.some(([re]) => re.test(m)));
+    const categoryPass =
+      !hintAmbiguous &&
+      categoryHits.some(
+        (m) =>
+          !AMBIGUOUS_SCOPE_RE.test(m) &&
+          KNOWN_CATEGORY_TERMS.some(([re, ds]) => re.test(m) && userDomains.some((d) => ds.includes(d)))
+      );
+    const categoryAmbiguous = c.suitableMajors.some((m) => AMBIGUOUS_SCOPE_RE.test(m));
+
+    if (domainHint && !userDomains.includes(domainHint[1]) && !majorMatches(profile.major, c) && !c.crossDiscipline) {
       checks.push({
         id: "major",
         label: "专业限制",
@@ -157,6 +187,36 @@ export function evaluateCompetition(profile: UserProfile, c: Competition): Eligi
         label: "专业限制",
         verdict: "pass",
         detail: `你的专业「${profile.major}」在目录适配专业列表中。`,
+        quote: majors,
+        source: c.sourceUrl,
+      });
+    } else if (domainHint && userDomains.includes(domainHint[1])) {
+      // 同门类但非目录点名专业；若条款含"及相关"等模糊外延 → review
+      checks.push({
+        id: "major",
+        label: "专业限制",
+        verdict: hintAmbiguous ? "review" : "pass",
+        detail: hintAmbiguous
+          ? `你的专业「${profile.major}」属条款点名的学科门类（${domainHint[1]}），但「及相关专业」外延不明确，需按当年规程核实。`
+          : `你的专业「${profile.major}」属条款点名的学科门类（${domainHint[1]}）。`,
+        quote: p,
+        source: pSource,
+      });
+    } else if (categoryPass) {
+      checks.push({
+        id: "major",
+        label: "专业限制",
+        verdict: "pass",
+        detail: `目录适配专业以门类表述（${categoryHits.join("、")}），你的专业「${profile.major}」所属学科（${userDomains.join("、")}）在其中。`,
+        quote: majors,
+        source: c.sourceUrl,
+      });
+    } else if (categoryAmbiguous && userDomains.length > 0) {
+      checks.push({
+        id: "major",
+        label: "专业限制",
+        verdict: "review",
+        detail: `目录含外延不明确的集合表述（如涉外/相关/方向类），你的专业「${profile.major}」无法仅凭名称判定属于该范围，需人工核实。`,
         quote: majors,
         source: c.sourceUrl,
       });
@@ -270,18 +330,72 @@ export interface DraftClauseInput {
   savedAt?: string;
 }
 
+/**
+ * 通知草稿条款 → 判读条目（P0-1 v2：证据三档严格配对，废弃按下标）。
+ *
+ * 配对规则（只承认字面包含，禁止"语义相似"冒充原文引用）：
+ *   - 完整对应：分句 norm ⊆ 证据 norm —— 证据逐字覆盖了分句全部文字；
+ *   - 部分对应：证据 norm ⊆ 分句 norm 且非相等 —— 证据只是分句的碎片，
+ *     不得作为完整证明，显式降级标记；
+ *   - 无对应：互不包含 —— quote 回退分句本身并标记"引用未能一一对应"。
+ *   多条分句共享同一证据如实标注；quote 始终保留证据原始文本；
+ *   判定状态不受配对影响，一律 review。
+ */
 export function draftToChecks(d: DraftClauseInput): RuleCheck[] {
   if (!d.value) return [];
   const clauses = d.value
     .split(/[；;。\n]/)
     .map((s) => s.trim())
     .filter(Boolean);
-  return clauses.map((clause, i) => ({
-    id: `draft-${i}`,
-    label: "通知条款",
-    verdict: "review" as Verdict,
-    detail: "来自你上传通知的解析结果（纯规则层不自动判读自由文本），请对照下方原文引用人工核对。",
-    quote: (d.evidences && d.evidences[i]) || clause,
-    source: `通知解析草稿${d.fileName ? `（${d.fileName}）` : ""}${d.savedAt ? ` · ${d.savedAt.slice(0, 10)}` : ""}`,
-  }));
+  if (clauses.length === 0) return [];
+
+  const evs = (d.evidences ?? [])
+    .map((e) => ({ raw: e, norm: normalizeForMatch(e) }))
+    .filter((e) => e.norm.length > 0);
+
+  // 每分句先找完整对应；没有再找部分对应（取最长）
+  const pairFor = (clause: string): { kind: "full" | "partial" | "none"; evIdx: number } => {
+    const cn = normalizeForMatch(clause);
+    if (!cn) return { kind: "none", evIdx: -1 };
+    let bestFull = -1;
+    let bestPart = -1;
+    evs.forEach((e, idx) => {
+      if (e.norm.includes(cn)) {
+        if (bestFull < 0 || e.norm.length > evs[bestFull].norm.length) bestFull = idx;
+      } else if (cn.includes(e.norm)) {
+        if (bestPart < 0 || e.norm.length > evs[bestPart].norm.length) bestPart = idx;
+      }
+    });
+    if (bestFull >= 0) return { kind: "full", evIdx: bestFull };
+    if (bestPart >= 0) return { kind: "partial", evIdx: bestPart };
+    return { kind: "none", evIdx: -1 };
+  };
+
+  const pairs = clauses.map(pairFor);
+  const srcBase = `通知解析草稿${d.fileName ? `（${d.fileName}）` : ""}${d.savedAt ? ` · ${d.savedAt.slice(0, 10)}` : ""}`;
+
+  return clauses.map((clause, i) => {
+    const { kind, evIdx } = pairs[i];
+    let quote: string;
+    let pairing: string;
+    if (kind === "full") {
+      quote = evs[evIdx].raw;
+      const sharers = pairs.filter((x, j) => j !== i && x.kind === "full" && x.evIdx === evIdx).length;
+      pairing = sharers > 0 ? `（该原文同时完整对应 ${sharers + 1} 条分句）` : "";
+    } else if (kind === "partial") {
+      quote = evs[evIdx].raw;
+      pairing = "⚠ 部分对应：所引原文只是该分句的一部分，不能完整证明此条，不得视为已验证引用。";
+    } else {
+      quote = clause;
+      pairing = "⚠ 引用未能一一对应：以下文字是分句本身，未在解析证据中找到可靠原文出处，不得视为已验证引用。";
+    }
+    return {
+      id: `draft-${i}`,
+      label: "通知条款",
+      verdict: "review" as Verdict,
+      detail: `来自你上传通知的解析结果（纯规则层不自动判读自由文本），请对照下方原文人工核对。${pairing}`,
+      quote,
+      source: srcBase,
+    };
+  });
 }

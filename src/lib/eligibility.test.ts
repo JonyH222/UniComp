@@ -189,3 +189,203 @@ describe("draftToChecks 通知解析草稿来源", () => {
     expect(draftToChecks({ value: null })).toEqual([]);
   });
 });
+
+describe("P0-1 草稿证据严格配对（废弃按下标）", () => {
+  it("分句数≠证据数：无对应证据的分句显式标记，不冒充已验证引用", () => {
+    const checks = draftToChecks({
+      value: "本科生可参赛；每队不超过3人；需指导教师签字",
+      evidences: ["本科生可参赛"],
+    });
+    expect(checks).toHaveLength(3);
+    expect(checks[0].quote).toBe("本科生可参赛");
+    expect(checks[0].detail).not.toContain("一一对应");
+    // 后两句没有可靠证据 → 引用回退分句本身并标记
+    expect(checks[1].quote).toBe("每队不超过3人");
+    expect(checks[1].detail).toContain("引用未能一一对应");
+    expect(checks[2].detail).toContain("引用未能一一对应");
+    // 判定状态不受影响，全部仍是 review
+    expect(checks.every((c) => c.verdict === "review")).toBe(true);
+  });
+
+  it("evidence 顺序打乱仍能按字面包含关系正确配对", () => {
+    const checks = draftToChecks({
+      value: "全日制本科生可报名；专科生编入专科组",
+      evidences: ["专科生编入专科组参赛", "全日制本科生可报名"],
+    });
+    expect(checks[0].quote).toContain("全日制本科生可报名");
+    expect(checks[1].quote).toContain("专科生编入专科组");
+    expect(checks[0].detail).not.toContain("一一对应");
+    expect(checks[1].detail).not.toContain("一一对应");
+  });
+
+  it("一条证据可同时对应多条分句并如实标注", () => {
+    const longEv = "全日制在校本科生及研究生，以团队形式报名，每队不超过5人";
+    const checks = draftToChecks({
+      value: "以团队形式报名；每队不超过5人",
+      evidences: [longEv],
+    });
+    expect(checks[0].quote).toBe(longEv);
+    expect(checks[1].quote).toBe(longEv);
+    expect(checks[0].detail).toContain("完整对应 2 条分句");
+    expect(checks[1].detail).toContain("完整对应 2 条分句");
+  });
+
+  it("证据仅含「本科生」→ 不能完整证明「本科生及研究生均可参加」，判部分对应", () => {
+    const checks = draftToChecks({
+      value: "本科生及研究生均可参加",
+      evidences: ["本科生"],
+    });
+    expect(checks).toHaveLength(1);
+    expect(checks[0].verdict).toBe("review");
+    // 证据是分句的字面碎片：只允许部分对应，绝不当完整证据
+    expect(checks[0].detail).toContain("部分对应");
+    expect(checks[0].detail).toContain("不能完整证明");
+    // 保留原始证据文本（不伪造、不改写）
+    expect(checks[0].quote).toBe("本科生");
+  });
+
+  it("与分句互不包含的证据 → 无对应（连部分对应都不给）", () => {
+    const checks = draftToChecks({
+      value: "本科生及研究生均可参加",
+      evidences: ["每队限报三人"],
+    });
+    expect(checks[0].detail).toContain("引用未能一一对应");
+    // quote 回退分句本身，绝不把无关证据贴上去
+    expect(checks[0].quote).toBe("本科生及研究生均可参加");
+  });
+
+  it("超短通用词证据只能构成部分对应", () => {
+    const checks = draftToChecks({
+      value: "全日制在校学生",
+      evidences: ["学生"],
+    });
+    expect(checks[0].detail).toContain("部分对应");
+    expect(checks[0].quote).toBe("学生");
+  });
+
+  it("同时存在完整与部分证据时优先完整对应", () => {
+    const fullEv = "本科生及研究生均可参加，须以团队报名";
+    const checks = draftToChecks({
+      value: "本科生及研究生均可参加",
+      evidences: ["本科生可报名", fullEv],
+    });
+    expect(checks[0].quote).toBe(fullEv);
+    expect(checks[0].detail).not.toContain("部分对应");
+    expect(checks[0].detail).not.toContain("一一对应");
+  });
+
+  it("无关证据绝不会被错配为分句引用", () => {
+    const checks = draftToChecks({
+      value: "需提交报名表扫描件",
+      evidences: ["每队不超过3人，指导教师不超过2人"],
+    });
+    expect(checks[0].quote).toBe("需提交报名表扫描件");
+    expect(checks[0].detail).toContain("引用未能一一对应");
+    expect(checks[0].quote).not.toContain("每队不超过3人");
+  });
+
+  it("跨空白差异（原文换行导致）仍能按归一化文本配对", () => {
+    const checks = draftToChecks({
+      value: "每队不超过三人",
+      evidences: ["每队不 超过三\n人"],
+    });
+    expect(checks[0].quote).toBe("每队不 超过三\n人");
+    expect(checks[0].detail).not.toContain("一一对应");
+  });
+});
+
+describe("P0-2 专业门类集合词", () => {
+  it("计算机专业 × 适配专业「理工科」→ pass", () => {
+    const r = evaluateCompetition(
+      profile({ major: "计算机科学与技术" }),
+      comp({ suitableMajors: ["理工科"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("pass");
+  });
+
+  it("机械工程 × 「工科各专业」→ pass", () => {
+    const r = evaluateCompetition(
+      profile({ major: "机械设计制造及其自动化" }),
+      comp({ suitableMajors: ["工科各专业"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("pass");
+  });
+
+  it("英语专业 × 「涉外专业」→ review（模糊外延不得判符合，也不武断判不符）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "英语" }),
+      comp({ suitableMajors: ["涉外专业"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("review");
+  });
+
+  it("英语专业 × 「哲学社会科学」→ review（组别口径，不建立门类映射）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "英语" }),
+      comp({ suitableMajors: ["理工科", "哲学社会科学", "自然科学"], crossDiscipline: true })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("review");
+  });
+
+  it("金融专业 × 「哲学社会科学」→ review（门类归属无法从数据证明，不判 pass）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "金融学" }),
+      comp({ suitableMajors: ["理工科", "哲学社会科学", "自然科学"], crossDiscipline: true })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("review");
+  });
+
+  it("金融专业 × 「文科」→ 不再自动符合（复审收紧：文科不覆盖经管）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "金融学" }),
+      comp({ suitableMajors: ["文科"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).not.toBe("pass");
+  });
+
+  it("经管专业 × 「人文社科」→ review（移入模糊词后不判 pass）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "会计学" }),
+      comp({ suitableMajors: ["人文社科"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("review");
+  });
+
+  it("材料专业 × 「化工类及相关专业」→ review（同门类但相关词外延不明）", () => {
+    const r = evaluateCompetition(
+      profile({ major: "材料科学与工程" }),
+      comp({
+        suitableMajors: ["化学工程", "制药"],
+        crossDiscipline: false,
+        participation: { text: "全日制在校化工类及相关专业大学生，以团队为单位参赛", source: "S" },
+      })
+    );
+    const m = r.checks.find((c) => c.id === "major")!;
+    expect(m.verdict).toBe("review");
+    expect(m.detail).toContain("及相关");
+  });
+
+  it("设计学 × 「理工科」（明确不相交且无模糊词）→ fail 保留", () => {
+    const r = evaluateCompetition(
+      profile({ major: "视觉传达设计" }),
+      comp({ suitableMajors: ["理工科"], crossDiscipline: false })
+    );
+    expect(r.checks.find((c) => c.id === "major")!.verdict).toBe("fail");
+  });
+
+  it("回归：土木限定 × 计算机 仍为 fail；全专业仍 pass；跨专业友好仍 review", () => {
+    expect(
+      evaluateCompetition(
+        profile({ major: "计算机科学与技术" }),
+        comp({ suitableMajors: ["土木工程"], crossDiscipline: false, participation: { text: "全日制在校大学生（土木类专业本科、研究生）", source: "S" } })
+      ).checks.find((c) => c.id === "major")!.verdict
+    ).toBe("fail");
+    expect(evaluateCompetition(profile(), comp()).checks.find((c) => c.id === "major")!.verdict).toBe("pass");
+    expect(
+      evaluateCompetition(
+        profile({ major: "英语" }),
+        comp({ suitableMajors: ["计算机科学与技术"], crossDiscipline: true })
+      ).checks.find((c) => c.id === "major")!.verdict
+    ).toBe("review");
+  });
+});
