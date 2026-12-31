@@ -178,7 +178,12 @@ export default function ParsePage() {
         JSON.stringify({
           savedAt: new Date().toISOString(),
           meta: result.meta,
-          fields: result.fields.map((f) => ({ key: f.key, value: f.value })),
+          fields: result.fields.map((f) => ({
+            key: f.key,
+            value: f.value,
+            // Phase C 起附带证据链（v2 草稿；旧草稿无此字段，读取侧兼容）
+            evidences: f.evidences ?? (f.evidence ? [f.evidence] : []),
+          })),
         })
       );
       setConfirmed(true);
