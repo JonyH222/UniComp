@@ -38,7 +38,7 @@ type Phase = "idle" | "parsing" | "done" | "error";
 const STATUS_BADGE: Record<FieldStatus, { label: string; cls: string }> = {
   ok: { label: "已提取", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   missing: { label: "未提及", cls: "bg-ink-50 text-ink-500 border-ink-200" },
-  unverified: { label: "未提及（引用未通过校验）", cls: "bg-amber-50 text-amber-700 border-amber-200" },
+  unverified: { label: "待人工查看", cls: "bg-amber-50 text-amber-700 border-amber-200" },
 };
 
 /** 字段结果卡片（真实解析与演示实录共用） */
@@ -56,16 +56,27 @@ function FieldCards({ fields }: { fields: VerifiedField[] }) {
             {f.status === "ok" ? (
               <>
                 <p className="mt-2 text-sm leading-6 text-ink-800">{f.value}</p>
-                <blockquote className="mt-2 rounded-lg bg-ink-50 border-l-2 border-ink-300 px-3 py-2 text-xs leading-5 text-ink-500">
-                  原文：“{f.evidence}”
-                </blockquote>
+                {(f.evidences ?? (f.evidence ? [f.evidence] : [])).map((ev, i, arr) => (
+                  <blockquote
+                    key={i}
+                    className="mt-2 rounded-lg bg-ink-50 border-l-2 border-ink-300 px-3 py-2 text-xs leading-5 text-ink-500"
+                  >
+                    {arr.length > 1 ? `原文证据${i + 1}：` : "原文："}"{ev}"
+                  </blockquote>
+                ))}
               </>
+            ) : f.status === "missing" ? (
+              <p className="mt-2 text-sm text-ink-400">通知原文中未提取到相关信息</p>
             ) : (
-              <p className="mt-2 text-sm text-ink-400">
-                {f.status === "missing"
-                  ? "通知原文中未提及该信息"
-                  : `模型给出的内容未通过证据校验（${f.rejectReason ?? "引用不存在"}），按未提及处理`}
-              </p>
+              <div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs leading-5 text-amber-800">
+                <p>
+                  <strong className="font-semibold">模型识别到候选信息，但引用未通过证据校验，需人工查看原文。</strong>
+                  {f.rejectReason ? `（${f.rejectReason}）` : ""}
+                </p>
+                {f.rejectedValue && (
+                  <p className="mt-1 text-amber-700">候选内容（未经确认，仅供参考）：{f.rejectedValue}</p>
+                )}
+              </div>
             )}
           </div>
         );
@@ -367,33 +378,7 @@ export default function ParsePage() {
             )}
           </div>
 
-          <div className="space-y-3">
-            {result.fields.map((f) => {
-              const badge = STATUS_BADGE[f.status];
-              return (
-                <div key={f.key} className="rounded-xl border border-ink-100 bg-white p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-semibold text-ink-900">{FIELD_LABELS[f.key] ?? f.key}</span>
-                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}>{badge.label}</span>
-                  </div>
-                  {f.status === "ok" ? (
-                    <>
-                      <p className="mt-2 text-sm leading-6 text-ink-800">{f.value}</p>
-                      <blockquote className="mt-2 rounded-lg bg-ink-50 border-l-2 border-ink-300 px-3 py-2 text-xs leading-5 text-ink-500">
-                        原文：“{f.evidence}”
-                      </blockquote>
-                    </>
-                  ) : (
-                    <p className="mt-2 text-sm text-ink-400">
-                      {f.status === "missing"
-                        ? "通知原文中未提及该信息"
-                        : `模型给出的内容未通过证据校验（${f.rejectReason ?? "引用不存在"}），按未提及处理`}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <FieldCards fields={result.fields} />
 
           <details className="mt-4 rounded-xl border border-ink-100 bg-white">
             <summary className="cursor-pointer px-4 py-3 text-xs font-medium text-ink-500">
