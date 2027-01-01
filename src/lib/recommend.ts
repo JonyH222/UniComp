@@ -278,7 +278,14 @@ export function recommend(profile: UserProfile): Recommendation[] {
     }
   }
 
-  results.sort((a, b) => b.score - a.score || a.competition.slug.localeCompare(b.competition.slug));
+  // 排序：分数降序 → 同分时深度精核档案优先（信息更完整可信）→ slug 字典序保证确定性
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const ta = a.competition.tier === "basic" ? 1 : 0;
+    const tb = b.competition.tier === "basic" ? 1 : 0;
+    if (ta !== tb) return ta - tb;
+    return a.competition.slug.localeCompare(b.competition.slug);
+  });
 
   // 兜底：正常信号不足时，补充"全专业可参加"类赛事
   if (results.length < RULES.TOP_N) {

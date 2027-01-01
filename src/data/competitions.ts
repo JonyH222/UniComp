@@ -7,11 +7,16 @@
 // 来源 S1：https://www.cahe.edu.cn/site/content/17082.html（目录详情）
 //   及高校教务处对目录的完整转载页：https://www.sdaeu.edu.cn/jwc/info/1047/2528.htm（含 84 项官网链接）
 
+import { basicCompetitions } from "./competitions-basic";
+
 export type VerifyStatus =
   | "official_verified"
   | "pending"
   | "outdated"
   | "unverified";
+
+// 分层：deep = 深度精核档案（章程级结构化条款）；basic = 目录在册基础卡片（六要素+待核徽标）
+export type Tier = "deep" | "basic";
 
 export interface Condition {
   kind: "teamSize" | "enrollment" | "majorLimit" | "gradeLimit";
@@ -38,6 +43,7 @@ export interface Competition {
   sourceUrl: string; // 数据来源
   sourceLabel: string;
   verifyStatus: VerifyStatus;
+  tier?: Tier; // 缺省 = deep（既有 20 项精核档案）
 }
 
 export const categories = [
@@ -52,13 +58,14 @@ export const categories = [
   "外语/人文",
   "设计/艺术/传媒",
   "生命/医学/农学",
+  "综合素养/职教",
 ] as const;
 
 const CATALOG_URL = "https://www.sdaeu.edu.cn/jwc/info/1047/2528.htm";
 const CATALOG_LABEL = "S1 竞赛目录（含官网链接的转载页）";
 const RULE_NOTE = "历届公开章程稳定条款；报名以当年官方通知为准";
 
-export const competitions: Competition[] = [
+const deepCompetitions: Competition[] = [
   {
     slug: "zggj-dxs-cxcy-ds",
     name: "中国国际大学生创新大赛（原\"互联网+\"大学生创新创业大赛）",
@@ -498,6 +505,8 @@ export const competitions: Competition[] = [
     verifyStatus: "pending",
   },
 ];
+
+export const competitions: Competition[] = [...deepCompetitions, ...basicCompetitions];
 
 export function getCompetition(slug: string): Competition | undefined {
   return competitions.find((c) => c.slug === slug);

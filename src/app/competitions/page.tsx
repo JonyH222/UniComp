@@ -34,7 +34,9 @@ export default function CompetitionsPage() {
           赛事大厅
         </h1>
         <p className="mt-2 text-sm leading-6 text-ink-500">
-          首批 {competitions.length} 项赛事收录自中国高等教育学会全国普通高校大学生竞赛目录，
+          {competitions.length} 项赛事收录自中国高等教育学会全国普通高校大学生竞赛目录（含观察目录）：
+          {competitions.filter((c) => c.tier !== "basic").length} 项深度精核 +{" "}
+          {competitions.filter((c) => c.tier === "basic").length} 项基础档案，
           覆盖 {categories.length} 个学科领域。标记为「目录在册 · 官网待核」的信息以赛事官方通知为准。
         </p>
       </div>

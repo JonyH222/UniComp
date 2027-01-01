@@ -58,6 +58,15 @@ export default async function CompetitionDetail({
         <span className="rounded-md bg-ink-50 px-2.5 py-1 text-xs font-medium text-ink-600">
           {c.level}
         </span>
+        <span
+          className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+            c.tier === "basic"
+              ? "bg-ink-50 text-ink-600"
+              : "bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {c.tier === "basic" ? "目录基础档案" : "深度精核档案"}
+        </span>
         <VerifyBadge status={c.verifyStatus} />
       </div>
 
