@@ -1,5 +1,8 @@
 import Link from "next/link";
 import { competitions, categories } from "@/data/competitions";
+import { milestones } from "@/data/schedule";
+import { RaceCalendar } from "@/components/race-calendar";
+import { toISODate } from "@/lib/calendar";
 
 const features = [
   {
@@ -99,7 +102,7 @@ export default function Home() {
                 <div className="text-3xl font-bold text-brand-700">
                   {competitions.length}
                 </div>
-                <div className="mt-1 text-xs text-ink-500">首批上线赛事</div>
+                <div className="mt-1 text-xs text-ink-500">收录赛事（目录在册）</div>
               </div>
               <div>
                 <div className="text-3xl font-bold text-brand-700">
@@ -144,6 +147,25 @@ export default function Home() {
                 <p className="mt-2 text-sm leading-6 text-ink-600">{x.d}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 备赛日历 */}
+      <section className="border-t border-ink-100 bg-white py-16 sm:py-20">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="max-w-2xl">
+            <h2 className="text-2xl font-bold tracking-tight text-ink-950 sm:text-3xl">
+              备赛日历：谁在这一天截止
+            </h2>
+            <p className="mt-3 text-base leading-7 text-ink-600">
+              深度精核 {competitions.filter((c) => c.tier !== "basic").length}{" "}
+              项赛事的报名、提交与决赛节点集中标注。官方公告附来源链接；
+              未公布届次的按历届规律预估并明确标记，绝不用假日期填空。
+            </p>
+          </div>
+          <div className="mt-8">
+            <RaceCalendar milestones={milestones} anchorISO={toISODate(new Date())} />
           </div>
         </div>
       </section>
@@ -203,7 +225,8 @@ export default function Home() {
               我们对数据诚实：每条赛事信息都带着「核实状态」
             </h2>
             <p className="mt-4 max-w-3xl text-sm leading-7 text-brand-100">
-              首批 {competitions.length} 项赛事全部收录自中国高等教育学会《全国普通高校大学生竞赛分析报告》目录，
+              赛事库现收录 {competitions.length} 项：{competitions.filter((c) => c.tier !== "basic").length} 项深度精核档案
+              （参赛条款对照公开章程逐条录入）+ {competitions.filter((c) => c.tier === "basic").length} 项中国高等教育学会竞赛目录基础档案。
               我们不编造未核实的报名时间与主办方信息——未核验字段会明确标记「目录在册 · 官网待核」，
               后续版本将逐条核验官方来源并上线带原文出处的 AI 分析。
             </p>
@@ -212,7 +235,7 @@ export default function Home() {
                 href="/competitions"
                 className="rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-brand-900 transition-colors hover:bg-brand-50"
               >
-                浏览首批赛事
+                浏览全部赛事
               </Link>
             </div>
           </div>
